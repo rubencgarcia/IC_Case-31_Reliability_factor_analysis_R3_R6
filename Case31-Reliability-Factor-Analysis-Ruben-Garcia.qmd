@@ -1,0 +1,414 @@
+---
+title: "Case 31: Reliability and Factor Analysis"
+subtitle: "Multi-item scales for R3 and R6 | Employees Federal Credit Union"
+author: "Ruben Garcia"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: show
+    embed-resources: true
+    theme: cosmo
+execute:
+  warning: false
+  message: false
+---
+
+# Overview
+
+Before combining survey items into a composite scale, I need evidence that the items measure one thing and that they do so consistently. This report checks the two multi-item scales in Case 31 with an exploratory factor analysis (EFA) and a reliability analysis (Cronbach's alpha):
+
+- **R3, attitude toward employee proficiency:** Q3 (courteous), Q4 (helpful), Q5 (professional), Q6 (always available).
+- **R6, operational effectiveness:** only the metric agreement items Q31 (confidentiality), Q32 (prompt loan processing), Q33 (services meet members' needs), and Q34 (simple loan applications).
+
+Each section ends with a decision on whether to build a composite scale in the next step. This report does **not** address the insights for R3 and R6; those come later.
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(haven)
+library(labelled)
+library(gt)
+
+theme_set(theme_minimal())
+```
+
+```{r}
+#| label: import
+
+data <- read_sav("Case 31 Data_efcu_1_RG_cleaned.sav")
+n_respondents <- nrow(data)
+```
+
+All eight items use the same five-point agreement scale (1 = strongly disagree, 5 = strongly agree) and are worded in the favorable direction, so no reverse coding is needed. The analysis uses `psych`, which expects plain numbers, so the labels are dropped from the item sets only (the original data keep them).
+
+# R3: Attitude toward employee proficiency (Q3 to Q6)
+
+## Item descriptives and correlations
+
+```{r}
+#| label: r3-items
+
+r3_items <- data |>
+  select(q3:q6) |>
+  mutate(across(everything(), as.numeric))
+```
+
+```{r}
+#| label: tbl-r3-describe
+#| tbl-cap: "R3 item descriptives"
+
+r3_describe <- psych::describe(r3_items)
+r3_describe_table <- as_tibble(r3_describe, rownames = "item")
+
+r3_describe_table |>
+  select(item, n, mean, sd, median, min, max, skew, kurtosis) |>
+  gt() |>
+  fmt_number(columns = c(mean, sd, skew, kurtosis), decimals = 2)
+```
+
+```{r}
+#| label: tbl-r3-cor
+#| tbl-cap: "R3 correlation matrix"
+
+r3_cor <- cor(r3_items, use = "pairwise.complete.obs")
+
+r3_cor_table <- as_tibble(round(r3_cor, 2), rownames = "item")
+
+r3_cor_table |> gt()
+```
+
+## Is the data suitable for factor analysis?
+
+```{r}
+#| label: r3-suitability
+
+r3_kmo <- psych::KMO(r3_cor)
+r3_kmo
+
+r3_bartlett <- psych::cortest.bartlett(r3_cor, n = nrow(r3_items))
+r3_bartlett
+```
+
+```{r}
+#| label: r3-suitability-values
+
+r3_kmo_overall <- round(r3_kmo |> pluck("MSA"), 2)
+r3_bartlett_chisq <- round(r3_bartlett |> pluck("chisq"), 1)
+r3_bartlett_df <- r3_bartlett |> pluck("df")
+```
+
+## How many factors?
+
+```{r}
+#| label: r3-eigen
+
+r3_eigen <- eigen(r3_cor)
+r3_eigenvalues <- r3_eigen |> pluck("values")
+
+round(r3_eigenvalues, 2)
+```
+
+```{r}
+#| label: fig-r3-parallel
+#| fig-cap: "R3 scree plot with parallel analysis"
+#| fig-height: 4.5
+
+set.seed(2026)
+
+r3_parallel <- psych::fa.parallel(
+  r3_items,
+  fm = "minres",
+  fa = "fa",
+  n.iter = 500,
+  main = "R3: Scree plot and parallel analysis"
+)
+```
+
+## One-factor exploratory factor analysis
+
+```{r}
+#| label: r3-fa
+
+r3_fa <- psych::fa(
+  r3_items,
+  nfactors = 1,
+  rotate = "none",
+  fm = "minres"
+)
+
+r3_fa
+```
+
+```{r}
+#| label: tbl-r3-loadings
+#| tbl-cap: "R3 one-factor solution: loadings and communalities"
+
+r3_loading_matrix <- unclass(r3_fa |> pluck("loadings"))
+r3_communality <- r3_fa |> pluck("communality")
+
+r3_loading_table <- tibble(
+  item = rownames(r3_loading_matrix),
+  loading = as.numeric(r3_loading_matrix[, 1]),
+  communality = as.numeric(r3_communality),
+  uniqueness = 1 - as.numeric(r3_communality)
+)
+
+r3_loading_table |>
+  gt() |>
+  fmt_number(columns = c(loading, communality, uniqueness), decimals = 2)
+```
+
+```{r}
+#| label: r3-fa-values
+
+r3_loading_min <- round(min(r3_loading_table |> pull(loading)), 2)
+r3_loading_max <- round(max(r3_loading_table |> pull(loading)), 2)
+r3_variance_explained <- round(sum(r3_loading_table |> pull(communality)) / nrow(r3_loading_table) * 100, 0)
+r3_first_eigenvalue <- round(r3_eigenvalues[1], 2)
+r3_second_eigenvalue <- round(r3_eigenvalues[2], 2)
+```
+
+## Reliability
+
+```{r}
+#| label: r3-alpha
+
+r3_alpha <- psych::alpha(r3_items)
+r3_alpha
+```
+
+```{r}
+#| label: tbl-r3-alpha-items
+#| tbl-cap: "R3 item-level reliability: alpha if the item is dropped and corrected item-total correlation"
+
+r3_alpha_drop <- r3_alpha |> pluck("alpha.drop")
+r3_item_stats <- r3_alpha |> pluck("item.stats")
+
+r3_alpha_item_table <- tibble(
+  item = rownames(r3_alpha_drop),
+  alpha_if_dropped = r3_alpha_drop |> pull(raw_alpha),
+  corrected_item_total_r = r3_item_stats |> pull(r.drop)
+)
+
+r3_alpha_item_table |>
+  gt() |>
+  fmt_number(columns = c(alpha_if_dropped, corrected_item_total_r), decimals = 2)
+```
+
+```{r}
+#| label: r3-reliability-values
+
+r3_alpha_total <- r3_alpha |> pluck("total")
+r3_alpha_value <- round(r3_alpha_total |> pull(raw_alpha), 2)
+
+# McDonald's omega from the one-factor loadings
+r3_loadings_vector <- r3_loading_table |> pull(loading)
+r3_unique_vector <- r3_loading_table |> pull(uniqueness)
+r3_omega <- round(sum(r3_loadings_vector)^2 / (sum(r3_loadings_vector)^2 + sum(r3_unique_vector)), 2)
+```
+
+## R3 results and decision
+
+**Suitability.** The items are well suited to factor analysis. All correlations are positive and moderate to strong (@tbl-r3-cor), the KMO measure is `r r3_kmo_overall` (middling to good), and Bartlett's test rejects the idea that the items are unrelated (chi-square(`r r3_bartlett_df`) = `r r3_bartlett_chisq`, p \< .001).
+
+**Number of factors.** One eigenvalue is above 1 (`r r3_first_eigenvalue`, versus `r r3_second_eigenvalue` for the second), and the scree plot and parallel analysis agree on a single factor (@fig-r3-parallel).
+
+**Factor solution.** In the one-factor model every item loads strongly, from `r r3_loading_min` to `r r3_loading_max`, and the factor explains about `r r3_variance_explained`% of the variance in the items (@tbl-r3-loadings). Q4 (helpful) is the most central item and Q3 (courteous) and Q6 (always available) are the weakest, but all three are acceptable. A caution: the fit statistics printed above (such as RMSEA) look weak, but a four-item, one-factor model has only 2 degrees of freedom, and those indices are unstable at that size. The residuals are small, so I give them little weight.
+
+**Reliability.** Cronbach's alpha is `r r3_alpha_value` (omega = `r r3_omega`), which is high. Every corrected item-total correlation is well above .30 and dropping any item would lower alpha (@tbl-r3-alpha-items), so every item contributes.
+
+**Decision for the next step: create the composite.** The items form one clear factor, they are reliable together, and they share meaning (how employees treat members) and the same scale. I will compute the employee proficiency composite as the mean of Q3 to Q6, which keeps it on the original 1-5 scale. Because Q3 to Q6 have no missing values, the mean uses all `r n_respondents` respondents.
+
+# R6: Operational effectiveness (Q31 to Q34)
+
+## Item descriptives and correlations
+
+```{r}
+#| label: r6-items
+
+r6_items <- data |>
+  select(q31:q34) |>
+  mutate(across(everything(), as.numeric))
+```
+
+```{r}
+#| label: tbl-r6-describe
+#| tbl-cap: "R6 item descriptives"
+
+r6_describe <- psych::describe(r6_items)
+r6_describe_table <- as_tibble(r6_describe, rownames = "item")
+
+r6_describe_table |>
+  select(item, n, mean, sd, median, min, max, skew, kurtosis) |>
+  gt() |>
+  fmt_number(columns = c(mean, sd, skew, kurtosis), decimals = 2)
+```
+
+```{r}
+#| label: tbl-r6-cor
+#| tbl-cap: "R6 correlation matrix"
+
+r6_cor <- cor(r6_items, use = "pairwise.complete.obs")
+
+r6_cor_table <- as_tibble(round(r6_cor, 2), rownames = "item")
+
+r6_cor_table |> gt()
+```
+
+## Is the data suitable for factor analysis?
+
+```{r}
+#| label: r6-suitability
+
+r6_kmo <- psych::KMO(r6_cor)
+r6_kmo
+
+r6_bartlett <- psych::cortest.bartlett(r6_cor, n = nrow(r6_items))
+r6_bartlett
+```
+
+```{r}
+#| label: r6-suitability-values
+
+r6_kmo_overall <- round(r6_kmo |> pluck("MSA"), 2)
+r6_bartlett_chisq <- round(r6_bartlett |> pluck("chisq"), 1)
+r6_bartlett_df <- r6_bartlett |> pluck("df")
+```
+
+## How many factors?
+
+```{r}
+#| label: r6-eigen
+
+r6_eigen <- eigen(r6_cor)
+r6_eigenvalues <- r6_eigen |> pluck("values")
+
+round(r6_eigenvalues, 2)
+```
+
+```{r}
+#| label: fig-r6-parallel
+#| fig-cap: "R6 scree plot with parallel analysis"
+#| fig-height: 4.5
+
+set.seed(2026)
+
+r6_parallel <- psych::fa.parallel(
+  r6_items,
+  fm = "minres",
+  fa = "fa",
+  n.iter = 500,
+  main = "R6: Scree plot and parallel analysis"
+)
+```
+
+## One-factor exploratory factor analysis
+
+```{r}
+#| label: r6-fa
+
+r6_fa <- psych::fa(
+  r6_items,
+  nfactors = 1,
+  rotate = "none",
+  fm = "minres"
+)
+
+r6_fa
+```
+
+```{r}
+#| label: tbl-r6-loadings
+#| tbl-cap: "R6 one-factor solution: loadings and communalities"
+
+r6_loading_matrix <- unclass(r6_fa |> pluck("loadings"))
+r6_communality <- r6_fa |> pluck("communality")
+
+r6_loading_table <- tibble(
+  item = rownames(r6_loading_matrix),
+  loading = as.numeric(r6_loading_matrix[, 1]),
+  communality = as.numeric(r6_communality),
+  uniqueness = 1 - as.numeric(r6_communality)
+)
+
+r6_loading_table |>
+  gt() |>
+  fmt_number(columns = c(loading, communality, uniqueness), decimals = 2)
+```
+
+```{r}
+#| label: r6-fa-values
+
+r6_first_eigenvalue <- round(r6_eigenvalues[1], 2)
+r6_second_eigenvalue <- round(r6_eigenvalues[2], 2)
+```
+
+## Reliability
+
+```{r}
+#| label: r6-alpha
+
+r6_alpha <- psych::alpha(r6_items)
+r6_alpha
+```
+
+```{r}
+#| label: tbl-r6-alpha-items
+#| tbl-cap: "R6 item-level reliability: alpha if the item is dropped and corrected item-total correlation"
+
+r6_alpha_drop <- r6_alpha |> pluck("alpha.drop")
+r6_item_stats <- r6_alpha |> pluck("item.stats")
+
+r6_alpha_item_table <- tibble(
+  item = rownames(r6_alpha_drop),
+  alpha_if_dropped = r6_alpha_drop |> pull(raw_alpha),
+  corrected_item_total_r = r6_item_stats |> pull(r.drop)
+)
+
+r6_alpha_item_table |>
+  gt() |>
+  fmt_number(columns = c(alpha_if_dropped, corrected_item_total_r), decimals = 2)
+```
+
+```{r}
+#| label: r6-reliability-values
+
+r6_alpha_total <- r6_alpha |> pluck("total")
+r6_alpha_value <- round(r6_alpha_total |> pull(raw_alpha), 2)
+```
+
+## R6 results and decision
+
+**Suitability.** The items correlate only weakly (@tbl-r6-cor). Most pairs are between .00 and .28, and the strongest link is between Q32 (prompt loan processing) and Q34 (simple applications). Bartlett's test is significant (chi-square(`r r6_bartlett_df`) = `r r6_bartlett_chisq`, p \< .001), so the items are not completely unrelated, but the KMO measure is only `r r6_kmo_overall`, which is at the poor end. The data are barely suitable for factor analysis.
+
+**Number of factors.** The first eigenvalue is `r r6_first_eigenvalue` and the second is `r r6_second_eigenvalue`, right at the cutoff of 1, so the eigenvalue rule is ambiguous. The parallel analysis output (@fig-r6-parallel) should be read with that in mind.
+
+**Factor solution.** The one-factor model is not trustworthy (@tbl-r6-loadings). Q32 takes almost all of the shared variance, with a very high loading and communality, while Q31, Q33, and Q34 load only about .2 to .3. If R prints a Heywood-case warning, that is the reason: one item's loading is pushed to or past 1 while the others are small. This pattern means the "factor" is mostly Q32 itself, not a common dimension across the four items.
+
+**Reliability.** Cronbach's alpha is `r r6_alpha_value`, well below the .70 level usually expected for a composite. No item removal fixes it: dropping Q31, Q33, or Q34 changes alpha very little, and dropping Q32 collapses it (@tbl-r6-alpha-items). Q32 is the only item with a moderate corrected item-total correlation, and the other three are below .30.
+
+**Meaning of the items.** The wording also argues against combining them: Q31 is about confidentiality, Q32 about speed of loan processing, Q33 about whether services meet members' needs, and Q34 about how simple applications are. Those are different aspects of operations, not one construct. The pair Q32 and Q34 (both about loan applications) correlates most, but a two-item scale from them would still have low reliability (about .56 using the Spearman-Brown formula).
+
+**Decision for the next step: do not create a composite.** The statistical evidence (low alpha, weak correlations, a one-factor solution driven by a single item, KMO near .50) and the item content agree. I will analyze Q31, Q32, Q33, and Q34 as separate items, using their frequencies, means, and percent agreement. A full composite called "operational effectiveness" would not be a defensible measure.
+
+# Summary of decisions
+
+| Scale | Items | Alpha | Factor structure | Decision |
+|---------------|---------------|---------------|---------------|---------------|
+| R3: Employee proficiency | Q3-Q6 | `r r3_alpha_value` | One strong factor, loadings `r r3_loading_min` to `r r3_loading_max` | Create composite (mean of Q3-Q6) |
+| R6: Operational effectiveness | Q31-Q34 | `r r6_alpha_value` | Weak; dominated by Q32 | No composite; analyze items separately |
+
+## Limitations
+
+- The sample is small (n = `r n_respondents`).
+- The items are five-point ordinal ratings analyzed with Pearson correlations. A polychoric-correlation version could be run as a robustness check.
+- The factor analysis here is exploratory and used one factor on purpose, because each scale was designed to measure one construct. A confirmatory factor analysis would be the next test if a composite is used in later models.
+
+# Appendix: Links
+
+Published report: [View my GitHub Pages report](https://rubencgarcia.github.io/IC_Case-31_Reliability_factor_analysis_R3_R6/)
+
+GitHub repo: [View my GitHub repo](https://github.com/rubencgarcia/IC_Case-31_Reliability_factor_analysis_R3_R6)
